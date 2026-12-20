@@ -1,0 +1,416 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Crypto from 'expo-crypto';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import { INITIAL_INGREDIENTS, RECIPES } from '../data/recipes';
+import {
+  deleteInventoryItemFromSupabase,
+  deleteShoppingItemFromSupabase,
+  fetchInventoryFromSupabase,
+  fetchShoppingFromSupabase,
+  getAuthenticatedUserId,
+  upsertInventoryItemToSupabase,
+  upsertShoppingItemToSupabase,
+} from '../lib/fridgelySync';
+import { supabase } from '../lib/supabase';
+import {
+  AppTheme,
+  AuthUser,
+  Ingredient,
+  IngredientWithExpiry,
+  MatchedRecipe,
+  ShoppingItem,
+  ThemeColors,
+} from '../types/fridgely';
+
+function createItemId(): string {
+  return Crypto.randomUUID();
+}
+
+const STORAGE_KEYS = {
+  USER: '@fridgely_user_v1',
+  INVENTORY: '@fridgely_inventory_v1',
+  SHOPPING: '@fridgely_shopping_v1',
+  THEME: '@fridgely_theme_v1',
+  ACCOUNTS: '@fridgely_accounts_v1',
+};
+
+const LIGHT_COLORS: ThemeColors = {
+  background: '#F6FBF7',
+  surface: '#FFFFFF',
+  surfaceAlt: '#EEF6F0',
+  text: '#132218',
+  textSecondary: '#54685B',
+  border: '#DCE9E0',
+  primary: '#1E7F4B',
+  primaryLight: '#E3F5EB',
+  freshBg: '#E4F7EC',
+  freshText: '#166534',
+  soonBg: '#FEF3C7',
+  soonText: '#92400E',
+  expiredBg: '#FEE2E2',
+  expiredText: '#991B1B',
+};
+
+const DARK_COLORS: ThemeColors = {
+  background: '#0E1712',
+  surface: '#16231C',
+  surfaceAlt: '#1E2F26',
+  text: '#ECFDF3',
+  textSecondary: '#9CB3A5',
+  border: '#273B30',
+  primary: '#2EA866',
+  primaryLight: '#173626',
+  freshBg: '#143322',
+  freshText: '#6EE7B7',
+  soonBg: '#3A2A10',
+  soonText: '#FCD34D',
+  expiredBg: '#3B1619',
+  expiredText: '#FCA5A5',
+};
+
+const INITIAL_SHOPPING: ShoppingItem[] = [
+  {
+    id: 'shop-1',
+    name: 'Greek Yogurt',
+    amount: '200g',
+    checked: false,
+    fromRecipe: 'Berry Smoothie Bowl',
+  },
+  {
+    id: 'shop-2',
+    name: 'Cherry Tomatoes',
+    amount: '150g',
+    checked: false,
+    fromRecipe: 'Garlic Butter Chicken & Greens',
+  },
+];
+
+function computeDaysUntilExpiry(expiryDateISO: string): number {
+  const parts = expiryDateISO.split('-').map(Number);
+  const expiry =
+    parts.length === 3
+      ? new Date(parts[0], parts[1] - 1, parts[2])
+      : new Date(expiryDateISO);
+
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const target = new Date(expiry.getFullYear(), expiry.getMonth(), expiry.getDate());
+
+  const diffMs = target.getTime() - today.getTime();
+  return Math.round(diffMs / (1000 * 60 * 60 * 24));
+}
+
+function enrichIngredient(item: Ingredient): IngredientWithExpiry {
+  const daysUntilExpiry = computeDaysUntilExpiry(item.expiryDate);
+  let expiryStatus: IngredientWithExpiry['expiryStatus'] = 'fresh';
+
+  if (daysUntilExpiry < 0) {
+    expiryStatus = 'expired';
+  } else if (daysUntilExpiry <= 3) {
+    expiryStatus = 'soon';
+  }
+
+  return {
+    ...item,
+    daysUntilExpiry,
+    expiryStatus,
+  };
+}
+
+function normalizeName(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+interface AppContextValue {
+  user: AuthUser | null;
+  isAuthenticated: boolean;
+  isLoading: boolean;
+  theme: AppTheme;
+  isDark: boolean;
+  colors: ThemeColors;
+  ingredients: IngredientWithExpiry[];
+  shoppingItems: ShoppingItem[];
+  matchedRecipes: MatchedRecipe[];
+  login: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  register: (
+    fullName: string,
+    email: string,
+    password: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  continueDemoMode: () => Promise<void>;
+  logout: () => Promise<void>;
+  toggleTheme: () => Promise<void>;
+  addIngredient: (item: Omit<Ingredient, 'id'>) => Promise<void>;
+  updateIngredient: (id: string, item: Omit<Ingredient, 'id'>) => Promise<void>;
+  deleteIngredient: (id: string) => Promise<void>;
+  addShoppingItem: (name: string, amount: string, fromRecipe?: string) => Promise<void>;
+  toggleShoppingItem: (id: string) => Promise<void>;
+  deleteShoppingItem: (id: string) => Promise<void>;
+  clearCheckedShoppingItems: () => Promise<void>;
+  addMissingIngredientsToShopping: (
+    missing: { name: string; amount: string }[],
+    recipeTitle: string
+  ) => Promise<number>;
+  resetDemoData: () => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | undefined>(undefined);
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [theme, setTheme] = useState<AppTheme>('light');
+  const [rawIngredients, setRawIngredients] = useState<Ingredient[]>(INITIAL_INGREDIENTS);
+  const [shoppingItems, setShoppingItems] = useState<ShoppingItem[]>(INITIAL_SHOPPING);
+
+  const pullRemoteLists = useCallback(async (userId: string, mountedRef?: () => boolean) => {
+    const [remoteInv, remoteShop] = await Promise.all([
+      fetchInventoryFromSupabase(userId),
+      fetchShoppingFromSupabase(userId),
+    ]);
+
+    if (mountedRef && !mountedRef()) return;
+
+    if (remoteInv) {
+      setRawIngredients(remoteInv);
+      await AsyncStorage.setItem(STORAGE_KEYS.INVENTORY, JSON.stringify(remoteInv));
+    }
+    if (remoteShop) {
+      setShoppingItems(remoteShop);
+      await AsyncStorage.setItem(STORAGE_KEYS.SHOPPING, JSON.stringify(remoteShop));
+    }
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+
+    async function loadPersistedState() {
+      try {
+        const [savedUser, savedInv, savedShop, savedTheme] = await Promise.all([
+          AsyncStorage.getItem(STORAGE_KEYS.USER),
+          AsyncStorage.getItem(STORAGE_KEYS.INVENTORY),
+          AsyncStorage.getItem(STORAGE_KEYS.SHOPPING),
+          AsyncStorage.getItem(STORAGE_KEYS.THEME),
+        ]);
+
+        if (!mounted) return;
+
+        if (savedUser) {
+          setUser(JSON.parse(savedUser));
+        }
+        if (savedInv) {
+          const parsedInv = JSON.parse(savedInv);
+          if (Array.isArray(parsedInv)) {
+            setRawIngredients(parsedInv);
+          }
+        }
+        if (savedShop) {
+          const parsedShop = JSON.parse(savedShop);
+          if (Array.isArray(parsedShop)) {
+            setShoppingItems(parsedShop);
+          }
+        }
+        if (savedTheme === 'light' || savedTheme === 'dark') {
+          setTheme(savedTheme);
+        }
+
+        const userId = await getAuthenticatedUserId();
+        if (mounted && userId) {
+          await pullRemoteLists(userId, () => mounted);
+        }
+      } catch {
+        // Fallback to initial state if storage read fails
+      } finally {
+        if (mounted) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    loadPersistedState();
+    return () => {
+      mounted = false;
+    };
+  }, [pullRemoteLists]);
+
+  const persistIngredients = useCallback(async (next: Ingredient[]) => {
+    setRawIngredients(next);
+    await AsyncStorage.setItem(STORAGE_KEYS.INVENTORY, JSON.stringify(next));
+  }, []);
+
+  const persistShopping = useCallback(async (next: ShoppingItem[]) => {
+    setShoppingItems(next);
+    await AsyncStorage.setItem(STORAGE_KEYS.SHOPPING, JSON.stringify(next));
+  }, []);
+
+  const login = useCallback(
+    async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (!password.trim()) {
+        return { ok: false, error: 'Password is required.' };
+      }
+
+      try {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password,
+        });
+
+        if (!error && data.user) {
+          const displayName =
+            (data.user.user_metadata?.full_name as string | undefined)?.trim() ||
+            normalizedEmail
+              .split('@')[0]
+              .replace(/[._-]+/g, ' ')
+              .replace(/\b\w/g, (ch) => ch.toUpperCase()) ||
+            'Fridgely Chef';
+
+          const loggedUser: AuthUser = {
+            id: data.user.id,
+            fullName: displayName,
+            email: data.user.email ?? normalizedEmail,
+            isDemo: false,
+          };
+
+          setUser(loggedUser);
+          await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(loggedUser));
+          await pullRemoteLists(data.user.id);
+          return { ok: true };
+        }
+
+        const rawAccounts = await AsyncStorage.getItem(STORAGE_KEYS.ACCOUNTS);
+        const accounts: { fullName: string; email: string; password: string }[] =
+          rawAccounts ? JSON.parse(rawAccounts) : [];
+
+        const matchedAccount = accounts.find(
+          (acc) => normalizeName(acc.email) === normalizedEmail
+        );
+
+        if (matchedAccount && matchedAccount.password !== password) {
+          return { ok: false, error: 'Incorrect password for this account.' };
+        }
+
+        if (!matchedAccount) {
+          return { ok: false, error: error?.message || 'Invalid email or password.' };
+        }
+
+        const loggedUser: AuthUser = {
+          id: `user-${normalizedEmail}`,
+          fullName: matchedAccount.fullName,
+          email: matchedAccount.email,
+          isDemo: false,
+        };
+
+        setUser(loggedUser);
+        await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(loggedUser));
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Unable to sign in right now.' };
+      }
+    },
+    [pullRemoteLists]
+  );
+
+  const register = useCallback(
+    async (
+      fullName: string,
+      email: string,
+      password: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const normalizedEmail = email.trim().toLowerCase();
+      const trimmedName = fullName.trim();
+
+      try {
+        const rawAccounts = await AsyncStorage.getItem(STORAGE_KEYS.ACCOUNTS);
+        const accounts: { fullName: string; email: string; password: string }[] =
+          rawAccounts ? JSON.parse(rawAccounts) : [];
+
+        const exists = accounts.some(
+          (acc) => normalizeName(acc.email) === normalizedEmail
+        );
+        if (exists) {
+          return { ok: false, error: 'An account with this email already exists.' };
+        }
+
+        const { data, error } = await supabase.auth.signUp({
+          email: normalizedEmail,
+          password,
+          options: { data: { full_name: trimmedName } },
+        });
+
+        const nextAccounts = [
+          ...accounts,
+          { fullName: trimmedName, email: normalizedEmail, password },
+        ];
+        await AsyncStorage.setItem(STORAGE_KEYS.ACCOUNTS, JSON.stringify(nextAccounts));
+
+        if (error) {
+          return { ok: false, error: error.message };
+        }
+
+        const createdUser: AuthUser = {
+          id: data.user?.id ?? `user-${Date.now()}`,
+          fullName: trimmedName,
+          email: data.user?.email ?? normalizedEmail,
+          isDemo: false,
+        };
+
+        setUser(createdUser);
+        await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(createdUser));
+
+        if (data.session && data.user) {
+          await pullRemoteLists(data.user.id);
+        }
+
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Could not register account.' };
+      }
+    },
+    [pullRemoteLists]
+  );
+
+  const continueDemoMode = useCallback(async () => {
+    const demoUser: AuthUser = {
+      id: 'demo-user-1',
+      fullName: 'Syeda Yamna Batool',
+      email: 'demo@fridgely.app',
+      isDemo: true,
+    };
+    setUser(demoUser);
+    await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(demoUser));
+  }, []);
+
+  const logout = useCallback(async () => {
+    await supabase.auth.signOut().catch(() => {});
+    setUser(null);
+    await AsyncStorage.removeItem(STORAGE_KEYS.USER);
+  }, []);
+
+  const toggleTheme = useCallback(async () => {
+    const next: AppTheme = theme === 'light' ? 'dark' : 'light';
+    setTheme(next);
+    await AsyncStorage.setItem(STORAGE_KEYS.THEME, next);
+  }, [theme]);
+
+  const addIngredient = useCallback(
+    async (item: Omit<Ingredient, 'id'>) => {
+      const created: Ingredient = {
+        ...item,
+        id: createItemId(),
+      };
+      const next = [created, ...rawIngredients];
+      await persistIngredients(next);
+
+      const userId = await getAuthenticatedUserId();
+      if (userId) {
+        await upsertInventoryItemToSupabase(userId, created);
+      }
+    },
