@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { AppState } from 'react-native';
@@ -170,6 +171,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<AppTheme>('dark');
   const [rawIngredients, setRawIngredients] = useState<Ingredient[]>(INITIAL_INGREDIENTS);
   const [shoppingItems, setShoppingItems] = useState<ShoppingItem[]>(INITIAL_SHOPPING);
+  const isLoggingOutRef = useRef(false);
 
   const pullRemoteLists = useCallback(async (userId: string, isMounted?: () => boolean) => {
     const [remoteInv, remoteShop] = await Promise.all([
@@ -209,7 +211,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           AsyncStorage.getItem(STORAGE_KEYS.THEME),
         ]);
 
-        if (!mounted) return;
+        if (!mounted || isLoggingOutRef.current) return;
 
         let parsedUser: AuthUser | null = null;
         if (savedUser) {
@@ -235,7 +237,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const { data: sessionData } = await supabase.auth.getSession();
         const sessionUser = sessionData.session?.user;
 
-        if (mounted && sessionUser) {
+        if (mounted && !isLoggingOutRef.current && sessionUser) {
           const displayName =
             (sessionUser.user_metadata?.full_name as string | undefined)?.trim() ||
             parsedUser?.fullName ||
@@ -253,7 +255,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
           setUser(restoredUser);
           await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(restoredUser));
-          await pullRemoteLists(sessionUser.id, () => mounted);
+          await pullRemoteLists(sessionUser.id, () => mounted && !isLoggingOutRef.current);
         }
       } catch {
         // Fallback to initial state if storage read fails
@@ -267,6 +269,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const { data: authListener } = supabase.auth.onAuthStateChange(
       async (event, session) => {
         if (!mounted) return;
+
+        if (event === 'SIGNED_OUT') {
+          setUser(null);
+          await AsyncStorage.removeItem(STORAGE_KEYS.USER).catch(() => {});
+          return;
+        }
+
+        if (isLoggingOutRef.current) return;
 
         if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
           const authUser = session?.user;
@@ -287,13 +297,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
           setUser(syncedUser);
           await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(syncedUser));
-        } else if (event === 'SIGNED_OUT') {
-          const currentRaw = await AsyncStorage.getItem(STORAGE_KEYS.USER);
-          const currentUser = currentRaw ? (JSON.parse(currentRaw) as AuthUser) : null;
-          if (!currentUser?.isDemo) {
-            setUser(null);
-            await AsyncStorage.removeItem(STORAGE_KEYS.USER);
-          }
         }
       }
     );
@@ -323,6 +326,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!password.trim()) {
         return { ok: false, error: 'Password is required.' };
       }
+
+      isLoggingOutRef.current = false;
 
       try {
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -394,6 +399,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const normalizedEmail = email.trim().toLowerCase();
       const trimmedName = fullName.trim();
 
+      isLoggingOutRef.current = false;
+
       try {
         const rawAccounts = await AsyncStorage.getItem(STORAGE_KEYS.ACCOUNTS);
         const accounts: { fullName: string; email: string; password: string }[] =
@@ -445,6 +452,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const continueDemoMode = useCallback(async () => {
+    isLoggingOutRef.current = false;
     const demoUser: AuthUser = {
       id: 'demo-user-1',
       fullName: 'Syeda Yamna Batool',
@@ -456,9 +464,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    setUser(null);
-    await AsyncStorage.removeItem(STORAGE_KEYS.USER);
-    await supabase.auth.signOut().catch(() => {});
+    isLoggingOutRef.current = true;
+    try {
+      setUser(null);
+      await AsyncStorage.removeItem(STORAGE_KEYS.USER).catch(() => {});
+      await supabase.auth.signOut({ scope: 'local' }).catch(async () => {
+        await supabase.auth.signOut().catch(() => {});
+      });
+    } finally {
+      isLoggingOutRef.current = false;
+    }
   }, []);
 
   const toggleTheme = useCallback(async () => {
