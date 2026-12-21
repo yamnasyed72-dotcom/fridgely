@@ -34,6 +34,8 @@ function formatOffsetDate(days: number): string {
 export default function ShoppingScreen() {
   const app = useApp();
   const { colors, addIngredient } = app;
+  const onPrimaryColor =
+    (colors as { onPrimary?: string }).onPrimary ?? '#111111';
 
   const rawItems = (app.shoppingItems ?? []) as ShoppingRecord[];
   const addShoppingItemFn = app.addShoppingItem as (
@@ -184,7 +186,9 @@ export default function ShoppingScreen() {
             void handleAddItem();
           }}
         >
-          <Text style={styles.addButtonText}>+ Add Item</Text>
+          <Text style={[styles.addButtonText, { color: onPrimaryColor }]}>
+            + Add Item
+          </Text>
         </TouchableOpacity>
 
         <View style={styles.listWrap}>
@@ -229,7 +233,7 @@ export default function ShoppingScreen() {
                       ]}
                     >
                       {item.checked ? (
-                        <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                        <Ionicons name="checkmark" size={14} color={onPrimaryColor} />
                       ) : null}
                     </View>
 
@@ -325,7 +329,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  addButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  addButtonText: { fontSize: 15, fontWeight: '700' },
   listWrap: { gap: 10, marginTop: 4 },
   emptyCard: {
     borderWidth: 1,

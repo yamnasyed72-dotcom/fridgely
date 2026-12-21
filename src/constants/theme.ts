@@ -1,8 +1,3 @@
-/**
- * Below are the colors that are used in the app. The colors are defined in the light and dark mode.
- * There are many other ways to style your app. For example, [Nativewind](https://www.nativewind.dev/), [Tamagui](https://tamagui.dev/), [unistyles](https://reactnativeunistyles.vercel.app), etc.
- */
-
 import '@/global.css';
 
 import { Platform } from 'react-native';
@@ -14,6 +9,8 @@ export const Colors = {
     backgroundElement: '#F4F4F5',
     backgroundSelected: '#E4E4E7',
     textSecondary: '#52525B',
+    primary: '#111111',
+    onPrimary: '#FFFFFF',
   },
   dark: {
     text: '#FFFFFF',
@@ -21,6 +18,8 @@ export const Colors = {
     backgroundElement: '#1C1C1E',
     backgroundSelected: '#2A2A2D',
     textSecondary: '#A1A1AA',
+    primary: '#FFFFFF',
+    onPrimary: '#111111',
   },
 } as const;
 

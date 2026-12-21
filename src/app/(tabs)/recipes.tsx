@@ -27,6 +27,8 @@ type RecipeCardItem = {
 export default function RecipesScreen() {
   const app = useApp();
   const { colors, matchedRecipes } = app;
+  const onPrimaryColor =
+    (colors as { onPrimary?: string }).onPrimary ?? '#111111';
 
   const addShoppingItemFn = app.addShoppingItem as (
     name: string,
@@ -90,7 +92,7 @@ export default function RecipesScreen() {
               <Text
                 style={[
                   styles.filterText,
-                  { color: !onlyHighMatch ? '#FFFFFF' : colors.text },
+                  { color: !onlyHighMatch ? onPrimaryColor : colors.text },
                 ]}
               >
                 All
@@ -110,7 +112,7 @@ export default function RecipesScreen() {
               <Text
                 style={[
                   styles.filterText,
-                  { color: onlyHighMatch ? '#FFFFFF' : colors.text },
+                  { color: onlyHighMatch ? onPrimaryColor : colors.text },
                 ]}
               >
                 70%+ Match

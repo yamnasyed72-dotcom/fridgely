@@ -16,6 +16,8 @@ import { loginSchema, registerSchema } from '../utils/validation';
 
 export default function AuthScreen() {
   const { colors, login, register, continueDemoMode } = useApp();
+  const onPrimaryColor =
+    (colors as { onPrimary?: string }).onPrimary ?? '#111111';
   const router = useRouter();
 
   const [isRegisterMode, setIsRegisterMode] = useState(false);
@@ -79,7 +81,7 @@ export default function AuthScreen() {
       >
         <View style={styles.brandBlock}>
           <View style={[styles.logoBadge, { backgroundColor: colors.primary }]}>
-            <Text style={styles.logoLetter}>F</Text>
+            <Text style={[styles.logoLetter, { color: onPrimaryColor }]}>F</Text>
           </View>
           <Text style={[styles.appName, { color: colors.text }]}>Fridgely</Text>
           <Text style={[styles.tagline, { color: colors.textSecondary }]}>
@@ -189,7 +191,7 @@ export default function AuthScreen() {
               { backgroundColor: colors.primary, opacity: submitting ? 0.7 : 1 },
             ]}
           >
-            <Text style={styles.primaryBtnText}>
+            <Text style={[styles.primaryBtnText, { color: onPrimaryColor }]}>
               {submitting
                 ? 'Please wait...'
                 : isRegisterMode
@@ -257,7 +259,6 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   logoLetter: {
-    color: '#FFFFFF',
     fontSize: 24,
     fontWeight: '800',
   },
@@ -334,7 +335,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   primaryBtnText: {
-    color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '700',
   },

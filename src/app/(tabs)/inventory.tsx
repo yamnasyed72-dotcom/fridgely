@@ -62,6 +62,9 @@ export default function InventoryScreen() {
     addShoppingItem,
   } = useApp();
 
+  const onPrimaryColor =
+    (colors as { onPrimary?: string }).onPrimary ?? '#111111';
+
   const [selectedCategory, setSelectedCategory] = useState<'All' | StorageCategory>('All');
   const [searchText, setSearchText] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
@@ -213,8 +216,8 @@ export default function InventoryScreen() {
           style={[styles.addBtn, { backgroundColor: colors.primary }]}
           onPress={openAddModal}
         >
-          <Ionicons name="add" size={20} color="#FFFFFF" />
-          <Text style={styles.addBtnText}>Add Item</Text>
+          <Ionicons name="add" size={20} color={onPrimaryColor} />
+          <Text style={[styles.addBtnText, { color: onPrimaryColor }]}>Add Item</Text>
         </TouchableOpacity>
       </View>
 
@@ -260,7 +263,7 @@ export default function InventoryScreen() {
                   numberOfLines={1}
                   style={[
                     styles.chipText,
-                    { color: active ? '#FFFFFF' : colors.text },
+                    { color: active ? onPrimaryColor : colors.text },
                   ]}
                 >
                   {cat}
@@ -344,8 +347,14 @@ export default function InventoryScreen() {
                         style={[styles.orderBtn, { backgroundColor: colors.primary }]}
                         onPress={() => handleOrderOnline(item.name)}
                       >
-                        <Ionicons name="bag-handle-outline" size={15} color="#FFFFFF" />
-                        <Text style={styles.orderBtnText}>Order Online</Text>
+                        <Ionicons
+                          name="bag-handle-outline"
+                          size={15}
+                          color={onPrimaryColor}
+                        />
+                        <Text style={[styles.orderBtnText, { color: onPrimaryColor }]}>
+                          Order Online
+                        </Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
@@ -481,7 +490,7 @@ export default function InventoryScreen() {
                   >
                     <Text
                       style={{
-                        color: selected ? '#FFFFFF' : colors.text,
+                        color: selected ? onPrimaryColor : colors.text,
                         fontWeight: '600',
                         fontSize: 13,
                       }}
@@ -522,7 +531,7 @@ export default function InventoryScreen() {
                 style={[styles.saveBtn, { backgroundColor: colors.primary }]}
                 onPress={handleSave}
               >
-                <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Save</Text>
+                <Text style={{ color: onPrimaryColor, fontWeight: '700' }}>Save</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -551,7 +560,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 12,
   },
-  addBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
+  addBtnText: { fontWeight: '700', fontSize: 13 },
   searchWrap: { paddingHorizontal: 16, marginBottom: 8 },
   searchBox: {
     flexDirection: 'row',
@@ -610,7 +619,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 10,
   },
-  orderBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  orderBtnText: { fontSize: 12, fontWeight: '700' },
   routeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
